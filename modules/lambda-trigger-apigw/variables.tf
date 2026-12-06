@@ -79,3 +79,23 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "throttling" {
+  description = "Stage-wide throttling for all routes. Null (default) sets none, so only account-level limits apply. Changing it back to null later does not remove limits already applied: set higher values instead."
+  type = object({
+    burst_limit = number # whole requests
+    rate_limit  = number # requests per second
+  })
+  default = null
+
+  validation {
+    # A conditional, not `||`: logical operators only short-circuit from Terraform 1.12, and
+    # this module supports >= 1.10, where the null default would fail on attribute access.
+    condition = var.throttling == null ? true : (
+      var.throttling.burst_limit > 0 &&
+      var.throttling.rate_limit > 0 &&
+      var.throttling.burst_limit == floor(var.throttling.burst_limit)
+    )
+    error_message = "throttling.burst_limit and throttling.rate_limit must be greater than 0, and burst_limit must be a whole number."
+  }
+}

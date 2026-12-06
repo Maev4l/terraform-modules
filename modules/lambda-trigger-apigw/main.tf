@@ -41,6 +41,17 @@ resource "aws_apigatewayv2_stage" "this" {
   name        = var.stage_name
   auto_deploy = true
   tags        = var.tags
+
+  # WHY: no block at all when throttling is null, so callers who never set it
+  # get a zero plan diff. A block with null attributes could still show a diff.
+  dynamic "default_route_settings" {
+    for_each = var.throttling == null ? [] : [var.throttling]
+
+    content {
+      throttling_burst_limit = default_route_settings.value.burst_limit
+      throttling_rate_limit  = default_route_settings.value.rate_limit
+    }
+  }
 }
 
 # One integration per entry in var.integrations — fan-out over multiple Lambdas
