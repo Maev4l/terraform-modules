@@ -42,3 +42,27 @@ test("spa-rewrite", async (t) => {
     assert.equal(run(custom, "/x"), "/app.html");
   });
 });
+
+const IMMUTABLE = "public, max-age=31536000, immutable";
+const respond = (handler, statusCode) =>
+  handler({ response: { statusCode, headers: { etag: { value: "x" } } } });
+
+test("immutable-assets", async (t) => {
+  const handler = loadFunction("immutable-assets.js");
+
+  await t.test("marks a 200 as immutable", () => {
+    assert.equal(respond(handler, 200).headers["cache-control"].value, IMMUTABLE);
+  });
+  await t.test("marks a 204 as immutable", () => {
+    assert.equal(respond(handler, 204).headers["cache-control"].value, IMMUTABLE);
+  });
+  await t.test("leaves a 403 untouched, so a deploy race is not cached for a year", () => {
+    assert.deepEqual(respond(handler, 403).headers, { etag: { value: "x" } });
+  });
+  await t.test("adds no header to a 404", () => {
+    assert.equal(respond(handler, 404).headers["cache-control"], undefined);
+  });
+  await t.test("adds no header to a 304", () => {
+    assert.equal(respond(handler, 304).headers["cache-control"], undefined);
+  });
+});

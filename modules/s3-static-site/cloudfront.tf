@@ -46,13 +46,14 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   default_cache_behavior {
-    allowed_methods          = ["GET", "HEAD", "OPTIONS"]
-    cached_methods           = ["GET", "HEAD"]
-    target_origin_id         = aws_s3_bucket.this.id
-    viewer_protocol_policy   = "redirect-to-https"
-    cache_policy_id          = var.cache_policy_id
-    origin_request_policy_id = var.origin_request_policy_id
-    compress                 = true
+    allowed_methods            = ["GET", "HEAD", "OPTIONS"]
+    cached_methods             = ["GET", "HEAD"]
+    target_origin_id           = aws_s3_bucket.this.id
+    viewer_protocol_policy     = "redirect-to-https"
+    cache_policy_id            = var.cache_policy_id
+    origin_request_policy_id   = var.origin_request_policy_id
+    compress                   = true
+    response_headers_policy_id = one(aws_cloudfront_response_headers_policy.no_cache[*].id)
 
     dynamic "function_association" {
       for_each = aws_cloudfront_function.spa_rewrite
@@ -90,6 +91,30 @@ resource "aws_cloudfront_distribution" "this" {
           event_type   = function_association.value.event_type
           function_arn = function_association.value.function_arn
         }
+      }
+    }
+  }
+
+  # Appended after the caller's behaviors because the provider matches
+  # ordered_cache_behavior blocks by position: this keeps the caller's behaviors
+  # stable in the plan. Asset paths never overlap the caller's patterns, so the
+  # position does not change which behavior wins.
+  dynamic "ordered_cache_behavior" {
+    for_each = aws_cloudfront_function.immutable_assets
+
+    content {
+      path_pattern             = "/assets/*"
+      target_origin_id         = aws_s3_bucket.this.id
+      allowed_methods          = ["GET", "HEAD", "OPTIONS"]
+      cached_methods           = ["GET", "HEAD"]
+      viewer_protocol_policy   = "redirect-to-https"
+      cache_policy_id          = var.cache_policy_id
+      origin_request_policy_id = var.origin_request_policy_id
+      compress                 = true
+
+      function_association {
+        event_type   = "viewer-response"
+        function_arn = ordered_cache_behavior.value.arn
       }
     }
   }

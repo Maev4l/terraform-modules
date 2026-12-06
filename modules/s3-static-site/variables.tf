@@ -52,6 +52,12 @@ variable "is_ipv6_enabled" {
   default     = true
 }
 
+variable "pwa_cache_headers" {
+  description = "Apply the PWA cache rule: the default behavior (app shell) always revalidates with Cache-Control: no-cache, and /assets/* (content-hashed files) gets a one-year immutable header on successful responses only."
+  type        = bool
+  default     = false
+}
+
 # --- Optional: Additional origins ---
 
 variable "additional_origins" {

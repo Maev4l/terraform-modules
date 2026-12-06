@@ -17,3 +17,38 @@ resource "aws_cloudfront_function" "spa_rewrite" {
   comment = "Rewrite client-side routes to the index document"
   code    = templatefile("${path.module}/functions/spa-rewrite.js", { index_document = var.index_document })
 }
+
+locals {
+  immutable_suffix = "-immutable"
+  no_cache_suffix  = "-no-cache"
+}
+
+# A function rather than a response headers policy: a policy adds its headers to
+# error responses too, which would let a transient S3 403 carry a one-year
+# immutable header.
+resource "aws_cloudfront_function" "immutable_assets" {
+  count = var.pwa_cache_headers ? 1 : 0
+
+  name    = "${substr(local.safe_name, 0, 64 - length(local.immutable_suffix))}${local.immutable_suffix}"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  comment = "Mark successful hashed-asset responses as immutable"
+  code    = file("${path.module}/functions/immutable-assets.js")
+}
+
+# Applied to the default behavior, which serves every stable-named app-shell file
+# (index.html, sw.js, manifest), so they always revalidate. This is why no
+# dedicated /sw.js behavior exists.
+resource "aws_cloudfront_response_headers_policy" "no_cache" {
+  count = var.pwa_cache_headers ? 1 : 0
+
+  name = "${substr(local.safe_name, 0, 64 - length(local.no_cache_suffix))}${local.no_cache_suffix}"
+
+  custom_headers_config {
+    items {
+      header   = "Cache-Control"
+      value    = "no-cache"
+      override = true
+    }
+  }
+}
