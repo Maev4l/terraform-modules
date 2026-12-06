@@ -27,6 +27,24 @@ resource "aws_cloudfront_distribution" "this" {
     origin_access_control_id = aws_cloudfront_origin_access_control.this.id
   }
 
+  dynamic "origin" {
+    for_each = var.additional_origins
+
+    content {
+      domain_name = origin.value.domain_name
+      origin_id   = origin.key
+      origin_path = origin.value.origin_path
+
+      custom_origin_config {
+        origin_protocol_policy = "https-only"
+        http_port              = 80
+        https_port             = 443
+        origin_ssl_protocols   = ["TLSv1.2"]
+        origin_read_timeout    = 30
+      }
+    }
+  }
+
   default_cache_behavior {
     allowed_methods          = ["GET", "HEAD", "OPTIONS"]
     cached_methods           = ["GET", "HEAD"]
@@ -42,6 +60,36 @@ resource "aws_cloudfront_distribution" "this" {
       content {
         event_type   = "viewer-request"
         function_arn = function_association.value.arn
+      }
+    }
+  }
+
+  # List order is the evaluation order, so callers control precedence between
+  # overlapping path patterns.
+  dynamic "ordered_cache_behavior" {
+    for_each = var.ordered_behaviors
+
+    content {
+      path_pattern     = ordered_cache_behavior.value.path_pattern
+      target_origin_id = ordered_cache_behavior.value.target_origin
+      allowed_methods  = ordered_cache_behavior.value.allowed_methods
+      cached_methods   = ["GET", "HEAD"]
+      compress         = true
+
+      viewer_protocol_policy = ordered_cache_behavior.value.viewer_protocol_policy
+      cache_policy_id        = ordered_cache_behavior.value.cache_policy_id
+      # AllViewerExceptHostHeader by default: API Gateway rejects requests that
+      # carry the distribution's own Host header.
+      origin_request_policy_id   = ordered_cache_behavior.value.origin_request_policy_id
+      response_headers_policy_id = ordered_cache_behavior.value.response_headers_policy_id
+
+      dynamic "function_association" {
+        for_each = ordered_cache_behavior.value.function_associations
+
+        content {
+          event_type   = function_association.value.event_type
+          function_arn = function_association.value.function_arn
+        }
       }
     }
   }
@@ -70,6 +118,16 @@ resource "aws_cloudfront_distribution" "this" {
     acm_certificate_arn            = local.create_domain ? var.custom_domain.certificate_arn : null
     ssl_support_method             = local.create_domain ? "sni-only" : null
     minimum_protocol_version       = local.create_domain ? "TLSv1.2_2021" : null
+  }
+
+  lifecycle {
+    precondition {
+      # A custom error response is distribution-wide: it would rewrite the
+      # additional origins' 403 errors (for example API authorization failures)
+      # into the index page.
+      condition     = !(var.spa_routing == "error_response" && length(var.additional_origins) > 0)
+      error_message = "spa_routing = \"error_response\" cannot be combined with additional_origins, because it would rewrite API errors. Use spa_routing = \"function\" or \"none\"."
+    }
   }
 }
 

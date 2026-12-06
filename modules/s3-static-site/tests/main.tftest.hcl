@@ -117,3 +117,256 @@ run "dotted_site_name" {
     error_message = "function name must keep its suffix after truncation"
   }
 }
+
+run "custom_origin_settings" {
+  # The origin set also holds the S3 origin, whose id is unknown until apply.
+  command = apply
+
+  # The mocked policy document is not valid JSON, which the bucket policy
+  # resource rejects at apply.
+  override_data {
+    target = data.aws_iam_policy_document.bucket_policy
+    values = {
+      json = "{}"
+    }
+  }
+
+  variables {
+    # "none" keeps the mocked function ARN, which fails ARN validation at apply, out of the run.
+    spa_routing = "none"
+    additional_origins = {
+      api = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com" }
+    }
+  }
+
+  assert {
+    condition     = length([for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"]) == 1
+    error_message = "the api origin must be rendered"
+  }
+
+  assert {
+    condition = (
+      one([for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"]).domain_name == "abc123.execute-api.eu-central-1.amazonaws.com" &&
+      one([for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"]).origin_path == ""
+    )
+    error_message = "domain_name must pass through and origin_path default to empty"
+  }
+
+  assert {
+    condition = (
+      one(one([for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"]).custom_origin_config).origin_protocol_policy == "https-only" &&
+      one(one([for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"]).custom_origin_config).http_port == 80 &&
+      one(one([for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"]).custom_origin_config).https_port == 443 &&
+      one(one([for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"]).custom_origin_config).origin_read_timeout == 30 &&
+      one(one([for o in aws_cloudfront_distribution.this.origin : o if o.origin_id == "api"]).custom_origin_config).origin_ssl_protocols == toset(["TLSv1.2"])
+    )
+    error_message = "custom origins must use the fixed HTTPS-only settings"
+  }
+}
+
+run "behavior_defaults" {
+  command = plan
+
+  variables {
+    spa_routing = "function"
+    additional_origins = {
+      api = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com" }
+    }
+    ordered_behaviors = [{ path_pattern = "/api/*", target_origin = "api" }]
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.ordered_cache_behavior[0].target_origin_id == "api"
+    error_message = "behavior must target the api origin"
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.ordered_cache_behavior[0].cache_policy_id == "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+    error_message = "default cache policy must be CachingDisabled"
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.ordered_cache_behavior[0].origin_request_policy_id == "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+    error_message = "default origin request policy must be AllViewerExceptHostHeader"
+  }
+
+  assert {
+    condition     = length(aws_cloudfront_distribution.this.ordered_cache_behavior[0].allowed_methods) == 7
+    error_message = "all 7 methods must be allowed by default"
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.ordered_cache_behavior[0].viewer_protocol_policy == "redirect-to-https"
+    error_message = "viewers must be redirected to HTTPS by default"
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.ordered_cache_behavior[0].compress == true
+    error_message = "behaviors must compress"
+  }
+}
+
+run "behavior_order_kept" {
+  command = plan
+
+  variables {
+    spa_routing = "function"
+    additional_origins = {
+      api = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com" }
+    }
+    ordered_behaviors = [
+      { path_pattern = "/api/*", target_origin = "api" },
+      { path_pattern = "/auth/*", target_origin = "api" },
+      { path_pattern = "/hooks/*", target_origin = "api" },
+    ]
+  }
+
+  assert {
+    condition     = [for b in aws_cloudfront_distribution.this.ordered_cache_behavior : b.path_pattern] == ["/api/*", "/auth/*", "/hooks/*"]
+    error_message = "behaviors must keep the caller's order"
+  }
+}
+
+run "behavior_function_and_headers" {
+  command = plan
+
+  variables {
+    spa_routing = "function"
+    additional_origins = {
+      api = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com" }
+    }
+    ordered_behaviors = [{
+      path_pattern               = "/api/*"
+      target_origin              = "api"
+      response_headers_policy_id = "rhp-1"
+      function_associations = [{
+        event_type   = "viewer-response"
+        function_arn = "arn:aws:cloudfront::123456789012:function/add-headers"
+      }]
+    }]
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.ordered_cache_behavior[0].response_headers_policy_id == "rhp-1"
+    error_message = "response headers policy must be rendered"
+  }
+
+  assert {
+    condition = (
+      length(aws_cloudfront_distribution.this.ordered_cache_behavior[0].function_association) == 1 &&
+      one(aws_cloudfront_distribution.this.ordered_cache_behavior[0].function_association).event_type == "viewer-response"
+    )
+    error_message = "the viewer-response function association must be rendered"
+  }
+}
+
+run "error_response_with_origins_fails" {
+  command = plan
+
+  variables {
+    additional_origins = {
+      api = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com" }
+    }
+  }
+
+  expect_failures = [aws_cloudfront_distribution.this]
+}
+
+run "unknown_target_origin_fails" {
+  command = plan
+
+  variables {
+    spa_routing = "function"
+    additional_origins = {
+      api = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com" }
+    }
+    ordered_behaviors = [{ path_pattern = "/api/*", target_origin = "nope" }]
+  }
+
+  expect_failures = [var.ordered_behaviors]
+}
+
+run "origin_key_equal_to_site_name_fails" {
+  command = plan
+
+  variables {
+    spa_routing = "function"
+    additional_origins = {
+      my-site = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com" }
+    }
+  }
+
+  expect_failures = [var.additional_origins]
+}
+
+run "origin_path_format_fails" {
+  command = plan
+
+  variables {
+    spa_routing = "function"
+    additional_origins = {
+      api = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com", origin_path = "prod/" }
+    }
+  }
+
+  expect_failures = [var.additional_origins]
+}
+
+run "duplicate_event_type_fails" {
+  command = plan
+
+  variables {
+    spa_routing = "function"
+    additional_origins = {
+      api = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com" }
+    }
+    ordered_behaviors = [{
+      path_pattern  = "/api/*"
+      target_origin = "api"
+      function_associations = [
+        { event_type = "viewer-request", function_arn = "arn:aws:cloudfront::123456789012:function/a" },
+        { event_type = "viewer-request", function_arn = "arn:aws:cloudfront::123456789012:function/b" },
+      ]
+    }]
+  }
+
+  expect_failures = [var.ordered_behaviors]
+}
+
+run "bad_event_type_fails" {
+  command = plan
+
+  variables {
+    spa_routing = "function"
+    additional_origins = {
+      api = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com" }
+    }
+    ordered_behaviors = [{
+      path_pattern  = "/api/*"
+      target_origin = "api"
+      function_associations = [
+        { event_type = "origin-request", function_arn = "arn:aws:cloudfront::123456789012:function/a" },
+      ]
+    }]
+  }
+
+  expect_failures = [var.ordered_behaviors]
+}
+
+run "bad_viewer_protocol_fails" {
+  command = plan
+
+  variables {
+    spa_routing = "function"
+    additional_origins = {
+      api = { domain_name = "abc123.execute-api.eu-central-1.amazonaws.com" }
+    }
+    ordered_behaviors = [{
+      path_pattern           = "/api/*"
+      target_origin          = "api"
+      viewer_protocol_policy = "http-only"
+    }]
+  }
+
+  expect_failures = [var.ordered_behaviors]
+}

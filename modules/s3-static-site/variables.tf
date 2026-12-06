@@ -52,6 +52,83 @@ variable "is_ipv6_enabled" {
   default     = true
 }
 
+# --- Optional: Additional origins ---
+
+variable "additional_origins" {
+  description = "Extra HTTPS origins (for example an API Gateway endpoint), keyed by origin id. Reached through ordered_behaviors. Connection settings are fixed: https-only, TLSv1.2, 30 s read timeout."
+  type = map(object({
+    domain_name = string
+    origin_path = optional(string, "")
+  }))
+  default = {}
+
+  validation {
+    # The S3 origin uses the bucket id (the site name) as its origin id, and
+    # CloudFront rejects duplicate origin ids.
+    condition     = !contains(keys(var.additional_origins), var.site_name)
+    error_message = "additional_origins keys must differ from site_name, which is the S3 origin id."
+  }
+
+  validation {
+    # CloudFront rejects an origin path with a trailing slash or without a leading
+    # one; failing at plan time avoids an apply-time error.
+    condition = alltrue([
+      for o in values(var.additional_origins) :
+      o.origin_path == "" || (startswith(o.origin_path, "/") && !endswith(o.origin_path, "/"))
+    ])
+    error_message = "origin_path must be empty or start with '/' and not end with '/' (for example '/prod')."
+  }
+}
+
+variable "ordered_behaviors" {
+  description = "Cache behaviors routing path patterns to additional_origins, evaluated in the given order. Defaults suit an API Gateway origin: no caching, all viewer headers except Host, all methods."
+  type = list(object({
+    path_pattern               = string
+    target_origin              = string
+    allowed_methods            = optional(list(string), ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"])
+    cache_policy_id            = optional(string, "4135ea2d-6df8-44a3-9df3-4b5a84be39ad") # CachingDisabled
+    origin_request_policy_id   = optional(string, "b689b0a8-53d0-40ab-baf2-68738e2966ac") # AllViewerExceptHostHeader
+    viewer_protocol_policy     = optional(string, "redirect-to-https")
+    response_headers_policy_id = optional(string)
+    function_associations = optional(list(object({
+      event_type   = string
+      function_arn = string
+    })), [])
+  }))
+  default = []
+
+  validation {
+    # Routing to S3 is not supported: the default behavior already covers it.
+    condition     = alltrue([for b in var.ordered_behaviors : contains(keys(var.additional_origins), b.target_origin)])
+    error_message = "Each ordered_behaviors target_origin must be a key of additional_origins."
+  }
+
+  validation {
+    condition = alltrue([
+      for b in var.ordered_behaviors : alltrue([
+        for f in b.function_associations : contains(["viewer-request", "viewer-response"], f.event_type)
+      ])
+    ])
+    error_message = "function_associations event_type must be 'viewer-request' or 'viewer-response'."
+  }
+
+  validation {
+    # CloudFront allows one function per event type on a behavior.
+    condition = alltrue([
+      for b in var.ordered_behaviors :
+      length(distinct([for f in b.function_associations : f.event_type])) == length(b.function_associations)
+    ])
+    error_message = "A behavior can have at most one function association per event_type."
+  }
+
+  validation {
+    condition = alltrue([
+      for b in var.ordered_behaviors : contains(["allow-all", "https-only", "redirect-to-https"], b.viewer_protocol_policy)
+    ])
+    error_message = "viewer_protocol_policy must be 'allow-all', 'https-only' or 'redirect-to-https'."
+  }
+}
+
 # --- Optional: Custom Domain ---
 
 variable "custom_domain" {
