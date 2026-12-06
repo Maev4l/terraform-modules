@@ -35,7 +35,7 @@ variable "filters" {
     prefix = optional(string)
     suffix = optional(string)
   }))
-  default = [{}]  # Single empty filter = no filtering
+  default = [{}] # Single empty filter = no filtering
 }
 
 variable "tags" {

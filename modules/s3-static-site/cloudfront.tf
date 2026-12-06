@@ -25,10 +25,10 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   default_cache_behavior {
-    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
-    cached_methods         = ["GET", "HEAD"]
-    target_origin_id       = aws_s3_bucket.this.id
-    viewer_protocol_policy = "redirect-to-https"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS"]
+    cached_methods           = ["GET", "HEAD"]
+    target_origin_id         = aws_s3_bucket.this.id
+    viewer_protocol_policy   = "redirect-to-https"
     cache_policy_id          = var.cache_policy_id
     origin_request_policy_id = var.origin_request_policy_id
     compress                 = true
