@@ -84,10 +84,19 @@ variable "additional_origins" {
     ])
     error_message = "origin_path must be empty or start with '/' and not end with '/' (for example '/prod')."
   }
+
+  validation {
+    # CloudFront wants a bare host name; a URL, path or port only fails at apply.
+    condition = alltrue([
+      for o in values(var.additional_origins) :
+      can(regex("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$", o.domain_name))
+    ])
+    error_message = "additional_origins domain_name must be a bare host name without scheme, path, port or trailing dot (for example 'abc123.execute-api.eu-central-1.amazonaws.com'). With lambda-trigger-apigw, use its api_domain_name output."
+  }
 }
 
 variable "ordered_behaviors" {
-  description = "Cache behaviors routing path patterns to additional_origins, evaluated in the given order. Defaults suit an API Gateway origin: no caching, all viewer headers except Host, all methods."
+  description = "Cache behaviors routing path patterns to additional_origins, evaluated in the given order. Defaults suit an API Gateway origin: no caching, all viewer headers except Host, all methods. The path pattern /assets/* is reserved when pwa_cache_headers = true. The module's own /assets/* behavior is evaluated after these, so a broader pattern that matches /assets/... paths takes precedence and those assets lose the immutable header."
   type = list(object({
     path_pattern               = string
     target_origin              = string
@@ -132,6 +141,15 @@ variable "ordered_behaviors" {
       for b in var.ordered_behaviors : contains(["allow-all", "https-only", "redirect-to-https"], b.viewer_protocol_policy)
     ])
     error_message = "viewer_protocol_policy must be 'allow-all', 'https-only' or 'redirect-to-https'."
+  }
+
+  validation {
+    # CloudFront requires unique path patterns and treats the leading '/' as
+    # implied, so 'assets/*' collides with the module's own /assets/* behavior.
+    condition = !var.pwa_cache_headers || alltrue([
+      for b in var.ordered_behaviors : trimprefix(b.path_pattern, "/") != "assets/*"
+    ])
+    error_message = "ordered_behaviors must not contain a '/assets/*' path_pattern when pwa_cache_headers is true: the module reserves it. Drop the entry or set pwa_cache_headers to false."
   }
 }
 

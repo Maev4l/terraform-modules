@@ -97,8 +97,9 @@ resource "aws_cloudfront_distribution" "this" {
 
   # Appended after the caller's behaviors because the provider matches
   # ordered_cache_behavior blocks by position: this keeps the caller's behaviors
-  # stable in the plan. Asset paths never overlap the caller's patterns, so the
-  # position does not change which behavior wins.
+  # stable in the plan, not to change precedence. The exact /assets/* pattern is
+  # rejected by the ordered_behaviors validation; broader caller patterns that
+  # match asset paths still win, as documented in that variable's description.
   dynamic "ordered_cache_behavior" {
     for_each = aws_cloudfront_function.immutable_assets
 
