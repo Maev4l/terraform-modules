@@ -15,16 +15,15 @@ variable "index_document" {
   default     = "index.html"
 }
 
-variable "error_document" {
-  description = "The error document served for 4xx errors (non-SPA mode)"
+variable "spa_routing" {
+  description = "How client-side routes reach the index document. 'error_response' maps 403 to the index document with status 200 (distribution-wide). 'function' rewrites extensionless paths on the default behavior with a CloudFront Function and keeps real 403s. 'none' does neither, for multi-page sites."
   type        = string
-  default     = "error.html"
-}
+  default     = "error_response"
 
-variable "spa_mode" {
-  description = "Enable SPA routing. When true, 403 errors return the index document with status 200 for client-side routing."
-  type        = bool
-  default     = true
+  validation {
+    condition     = contains(["error_response", "function", "none"], var.spa_routing)
+    error_message = "spa_routing must be 'error_response', 'function' or 'none'."
+  }
 }
 
 # --- Optional: CloudFront ---
@@ -45,6 +44,12 @@ variable "price_class" {
   description = "CloudFront distribution price class. Determines which edge locations are used."
   type        = string
   default     = "PriceClass_100"
+}
+
+variable "is_ipv6_enabled" {
+  description = "Enable IPv6 on the CloudFront distribution."
+  type        = bool
+  default     = true
 }
 
 # --- Optional: Custom Domain ---

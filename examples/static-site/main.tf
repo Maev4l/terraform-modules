@@ -9,8 +9,8 @@ module "website" {
 
   site_name = "my-app-website"
 
-  # SPA mode is enabled by default — all routes return index.html
-  # Set spa_mode = false for multi-page sites or documentation
+  # spa_routing = "error_response" (default) returns index.html for unknown routes.
+  # Use "function" to rewrite routes at the edge, or "none" for multi-page sites.
 
   custom_domain = {
     domain_name     = "www.example.com"

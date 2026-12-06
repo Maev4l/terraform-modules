@@ -12,7 +12,10 @@ resource "aws_cloudfront_origin_access_control" "this" {
 }
 
 resource "aws_cloudfront_distribution" "this" {
-  enabled             = true
+  enabled = true
+  # Unset, the provider sends false, which made the module's AAAA record resolve
+  # to nothing.
+  is_ipv6_enabled     = var.is_ipv6_enabled
   default_root_object = var.index_document
   price_class         = var.price_class
   aliases             = local.create_domain ? [var.custom_domain.domain_name] : []
@@ -32,10 +35,21 @@ resource "aws_cloudfront_distribution" "this" {
     cache_policy_id          = var.cache_policy_id
     origin_request_policy_id = var.origin_request_policy_id
     compress                 = true
+
+    dynamic "function_association" {
+      for_each = aws_cloudfront_function.spa_rewrite
+
+      content {
+        event_type   = "viewer-request"
+        function_arn = function_association.value.arn
+      }
+    }
   }
 
+  # A custom error response applies to the whole distribution, so it is only used
+  # when S3 is the sole origin.
   dynamic "custom_error_response" {
-    for_each = var.spa_mode ? [1] : []
+    for_each = var.spa_routing == "error_response" ? [1] : []
 
     content {
       error_code            = 403
@@ -74,7 +88,8 @@ resource "aws_route53_record" "this" {
 }
 
 resource "aws_route53_record" "ipv6" {
-  count = local.create_domain ? 1 : 0
+  # Skip the AAAA alias when IPv6 is off: the distribution has no IPv6 address to resolve to.
+  count = local.create_domain && var.is_ipv6_enabled ? 1 : 0
 
   zone_id = var.custom_domain.hosted_zone_id
   name    = var.custom_domain.domain_name
