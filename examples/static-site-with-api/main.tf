@@ -56,7 +56,10 @@ module "website" {
 
   additional_origins = {
     api = {
-      domain_name = replace(module.api.api_endpoint, "https://", "")
+      # The API module exposes the bare host and the stage path CloudFront
+      # needs, so the example does no string handling.
+      domain_name = module.api.api_domain_name
+      origin_path = module.api.stage_path
     }
   }
 
