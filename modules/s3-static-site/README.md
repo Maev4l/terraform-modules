@@ -29,7 +29,7 @@ aws s3 sync ./dist s3://my-app-website
 ```
 Client → CloudFront (HTTPS) → Origin Access Control → S3 (private)
                 ↑
-         Route53 A-record (optional)
+         Route53 A/AAAA-record (optional)
 ```
 
 - The S3 bucket has **all public access blocked**. Content is served exclusively through CloudFront.
@@ -49,8 +49,8 @@ Client → CloudFront (HTTPS) → Origin Access Control → S3 (private)
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
 | `index_document` | `string` | `"index.html"` | The default document served at the root path. Also used as the SPA fallback page. |
-| `error_document` | `string` | `"error.html"` | The error document for non-SPA error responses. |
-| `spa_mode` | `bool` | `true` | Enable SPA routing. When `true`, 403 errors (missing S3 keys) return the `index_document` with HTTP 200, allowing client-side routers (React Router, Vue Router, etc.) to handle the path. Set to `false` for multi-page sites or documentation where each path maps to a real file. |
+| `spa_routing` | `string` | `"error_response"` | How client-side routes reach the index document. `"error_response"` maps 403 errors (missing S3 keys) to the index document with HTTP 200, distribution-wide. `"function"` rewrites extensionless paths on the default behavior with a CloudFront Function and keeps real 403s. `"none"` does neither, for multi-page sites. |
+| `pwa_cache_headers` | `bool` | `false` | PWA cache rule. The default behavior (app shell: `index.html`, `sw.js`, manifest) gets `Cache-Control: no-cache` so it always revalidates. `/assets/*` (content-hashed files) gets a one-year `immutable` header, added by a CloudFront Function on successful responses only, so a transient S3 403 is never cached for a year. |
 
 ### Optional: CloudFront
 
@@ -58,7 +58,45 @@ Client → CloudFront (HTTPS) → Origin Access Control → S3 (private)
 |------|------|---------|-------------|
 | `cache_policy_id` | `string` | `"658327ea-f89d-4fab-a63d-7e88639e58f6"` | CloudFront cache policy ID. Defaults to the AWS managed **CachingOptimized** policy (gzip/brotli compression, query string forwarding). Other common managed policies: `"4135ea2d-6df8-44a3-9df3-4b5a84be39ad"` (CachingDisabled), `"b2884449-e4de-46a7-ac36-70bc7f1ddd6d"` (CachingOptimizedForUncompressedObjects). |
 | `origin_request_policy_id` | `string` | `"88a5eaf4-2f7a-4b3b-b694-47856e546348"` | CloudFront origin request policy ID. Defaults to the AWS managed **CORS-S3Origin** policy (forwards `Origin`, `Access-Control-Request-Headers`, `Access-Control-Request-Method` headers to S3). Needed for cross-origin requests (fonts, API calls from subdomains). Other common managed policies: `"216adef6-5c7f-47e4-b989-5492eafa07d3"` (AllViewer). |
+| `is_ipv6_enabled` | `bool` | `true` | Enable IPv6 on the distribution. When `false`, the AAAA alias record is not created either. |
 | `price_class` | `string` | `"PriceClass_100"` | CloudFront price class determining which edge locations are used. Possible values: `"PriceClass_100"` (US, Canada, Europe — cheapest), `"PriceClass_200"` (adds Asia, Middle East, Africa), `"PriceClass_All"` (all edge locations globally — most expensive). |
+
+### Optional: Additional origins
+
+| Name | Type | Default | Description |
+|------|------|---------|-------------|
+| `additional_origins` | `map(object)` | `{}` | Extra HTTPS origins (for example an API Gateway endpoint), keyed by origin id. Each has `domain_name` and optional `origin_path` (empty, or starts with `/` and no trailing `/`). Connection settings are fixed: https-only, TLSv1.2, 30 s read timeout. Keys must differ from `site_name`. |
+| `ordered_behaviors` | `list(object)` | `[]` | Cache behaviors routing a `path_pattern` to a `target_origin` (a key of `additional_origins`), evaluated in order. Optional fields: `allowed_methods`, `cache_policy_id`, `origin_request_policy_id`, `viewer_protocol_policy` (`redirect-to-https`), `response_headers_policy_id`, `function_associations` (`viewer-request` / `viewer-response`, one per event type). |
+
+Defaults of `ordered_behaviors` suit an API Gateway origin:
+
+- `cache_policy_id` = `4135ea2d-6df8-44a3-9df3-4b5a84be39ad` (managed **CachingDisabled**): API responses are dynamic and must not be cached.
+- `origin_request_policy_id` = `b689b0a8-53d0-40ab-baf2-68738e2966ac` (managed **AllViewerExceptHostHeader**): forwards all viewer headers (including `Authorization`) but not `Host`, because API Gateway rejects requests whose `Host` is the CloudFront domain.
+- `allowed_methods` = all seven methods, so writes reach the API.
+
+**Precondition:** `spa_routing = "error_response"` is rejected when `additional_origins` is non-empty. The custom error response is distribution-wide and would rewrite API 403 errors (for example authorization failures) into the index page. Use `"function"` or `"none"`.
+
+Example with an `/api/*` origin:
+
+```hcl
+module "website" {
+  source = "../../modules/s3-static-site"
+
+  site_name         = "my-app-website"
+  spa_routing       = "function"
+  pwa_cache_headers = true
+
+  additional_origins = {
+    api = { domain_name = replace(module.api.api_endpoint, "https://", "") }
+  }
+
+  ordered_behaviors = [
+    { path_pattern = "/api/*", target_origin = "api" },
+  ]
+}
+```
+
+See [`examples/static-site-with-api`](../../examples/static-site-with-api/) for the full setup.
 
 ### Optional: Custom Domain
 

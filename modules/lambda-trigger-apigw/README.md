@@ -17,7 +17,7 @@ Creates an HTTP API Gateway v2 endpoint with a JWT authorizer and fans out multi
 
 ```hcl
 module "api" {
-  source = "github.com/Maev4l/terraform-modules//modules/lambda-trigger-apigw?ref=v1.8.1"
+  source = "github.com/Maev4l/terraform-modules//modules/lambda-trigger-apigw?ref=v2.0.0"
 
   api_name                     = "visual-resumes"
   disable_execute_api_endpoint = false   # required when fronted by CloudFront
@@ -68,6 +68,7 @@ module "api" {
 | `authorizer` | `object({name, issuer, audience, identity_sources?})` or `null` | `null` | JWT authorizer applied to all routes when set. |
 | `cors` | `null` / `false` / `true` / `object` | `null` | `true` for permissive defaults, object for custom config. |
 | `disable_execute_api_endpoint` | `bool` | `true` | Set to `false` when fronted by CloudFront via execute-api URL. |
+| `throttling` | `object({burst_limit, rate_limit})` or `null` | `null` | Stage-wide throttling for all routes (`rate_limit` in requests per second, `burst_limit` a whole number, both > 0). `null` sets none, so only account-level limits apply. Setting it back to `null` later does not remove limits already applied: set higher values instead. |
 | `tags` | `map(string)` | `{}` | Tags applied to created resources. |
 
 ### `integrations` shape

@@ -39,6 +39,10 @@ A single stage per API. Auto-deploy is always enabled so that route and integrat
 Key inputs:
 - `stage_name` (string, default `"$default"`) — stage name; `$default` is the API Gateway v2 default stage that receives traffic without a path prefix.
 
+- `throttling` (object `{burst_limit, rate_limit}`, default `null`) — stage-wide throttling for all routes. A `dynamic "default_route_settings"` block is emitted only when it is set, so by default only account-level limits apply. Validation requires both values greater than 0 and `burst_limit` a whole number; it uses a conditional rather than `||` because logical operators short-circuit only from Terraform 1.12 and the module supports >= 1.10.
+
+Trade-off: setting `throttling` back to `null` removes the block but does not reset limits already applied to the stage. Callers who want to lift a limit set higher values instead.
+
 ### aws_apigatewayv2_integration and aws_lambda_permission
 
 One integration and one permission resource per entry in `integrations`.
@@ -109,6 +113,7 @@ Variable validations enforced by Terraform:
 
 - `integrations` must contain at least one entry (`length(var.integrations) > 0`); an empty map is rejected at plan time.
 - `cors` must be `null`, `false`, `true`, or an object containing `allow_origins`; any other shape is rejected at plan time.
+- `throttling`, when set, needs `burst_limit` and `rate_limit` greater than 0 and a whole-number `burst_limit`.
 
 AWS-side guardrails:
 

@@ -25,7 +25,7 @@ Core module for creating Lambda functions with IAM, CloudWatch logging, and opti
 
 | Module | Description |
 |--------|-------------|
-| [s3-static-site](modules/s3-static-site/) | S3 + CloudFront static website hosting with custom domain, SPA support |
+| [s3-static-site](modules/s3-static-site/) | S3 + CloudFront static website hosting with custom domain, SPA support, extra origins (for example `/api/*`) |
 
 ## Examples
 
@@ -42,6 +42,20 @@ Core module for creating Lambda functions with IAM, CloudWatch logging, and opti
 | [sqs](examples/sqs/) | Lambda triggered by SQS queue |
 | [scheduler](examples/scheduler/) | Lambda triggered by an EventBridge Scheduler schedule |
 | [static-site](examples/static-site/) | S3 static site with CloudFront and custom domain |
+| [static-site-with-api](examples/static-site-with-api/) | S3 static site with an `/api/*` path routed to an HTTP API, with throttling |
+
+## Upgrading to v2
+
+`s3-static-site` has breaking changes:
+
+| v1 | v2 |
+|----|----|
+| `spa_mode = true` | `spa_routing = "error_response"` (the default, same behavior) |
+| `spa_mode = false` | `spa_routing = "none"` |
+| `error_document` | Removed (it was never wired to CloudFront): delete it from callers |
+| `is_ipv6_enabled` unset (provider sent `false`) | Defaults to `true`; set `false` to keep IPv6 off |
+
+`spa_routing = "error_response"` cannot be combined with `additional_origins`: use `"function"` or `"none"`.
 
 ## Requirements
 

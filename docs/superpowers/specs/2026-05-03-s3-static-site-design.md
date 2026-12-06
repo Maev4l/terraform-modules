@@ -10,9 +10,11 @@ The module creates the following AWS resources:
 - `aws_s3_bucket_public_access_block` — blocks all public access to the bucket
 - `aws_s3_bucket_policy` — IAM policy restricting `s3:GetObject` to the CloudFront distribution via OAC condition
 - `aws_cloudfront_origin_access_control` — OAC that signs requests from CloudFront to S3 using SigV4
-- `aws_cloudfront_distribution` — CDN distribution with the S3 bucket as its sole origin
+- `aws_cloudfront_distribution` — CDN distribution with the S3 bucket as its default origin plus optional additional origins
+- `aws_cloudfront_function` — optional SPA rewrite (`spa_routing = "function"`) and immutable-assets functions (`pwa_cache_headers`)
+- `aws_cloudfront_response_headers_policy` — optional no-cache policy for the default behavior (`pwa_cache_headers`)
 - `aws_route53_record` (A, IPv4) — optional alias record pointing the custom domain to the distribution
-- `aws_route53_record` (AAAA, IPv6) — optional alias record for dual-stack support
+- `aws_route53_record` (AAAA, IPv6) — optional alias record for dual-stack support, created only when `is_ipv6_enabled` is `true`
 
 The S3 bucket is never publicly accessible. CloudFront is the single point of ingress: it authenticates each origin fetch using Origin Access Control, which signs requests with SigV4 and scopes them to the specific distribution ARN in the bucket policy. The CloudFront distribution uses the AWS-managed `CachingOptimized` cache policy by default and redirects all HTTP traffic to HTTPS. When `custom_domain` is provided, the distribution gains an alias, an ACM certificate is attached, and both IPv4 and IPv6 Route 53 alias records are created.
 
@@ -47,8 +49,11 @@ Design decision — OAC over OAI: The module uses `aws_cloudfront_origin_access_
 The CDN layer. Key inputs:
 
 - `index_document` (string, default `"index.html"`) — set as the `default_root_object`; also used as the SPA error-response target path.
-- `error_document` (string, default `"error.html"`) — documented for non-SPA mode reference; not directly wired into a CloudFront property (CloudFront itself does not have an error-document concept equivalent to S3 static hosting).
-- `spa_mode` (bool, default `true`) — when `true`, injects a `custom_error_response` block that maps HTTP 403 responses from S3 to `/${var.index_document}` with status 200. SPAs using client-side routing (React Router, Vue Router, etc.) need all deep-link paths to return `index.html`; without this, S3 returns 403 for any path that is not a stored key, and the user sees an error page. Set `false` for multi-page sites or documentation generators that produce one HTML file per route.
+- `spa_routing` (string, default `"error_response"`, one of `error_response`, `function`, `none`) — how client-side routes reach the index document. `error_response` injects a distribution-wide `custom_error_response` mapping 403 to `/${var.index_document}` with status 200. `function` attaches a viewer-request CloudFront Function (`aws_cloudfront_function.spa_rewrite`, `cloudfront-js-2.0`) to the default behavior that rewrites extensionless paths to the index document and keeps real 403s intact. `none` does neither, for multi-page sites. The custom error response is distribution-wide, so it would also rewrite 403 errors of additional origins (for example API authorization failures); a `lifecycle.precondition` on the distribution therefore rejects `spa_routing = "error_response"` combined with a non-empty `additional_origins`.
+- `is_ipv6_enabled` (bool, default `true`) — passed to the distribution. The provider otherwise sends `false`, which left the module's AAAA record resolving to nothing. The AAAA record is created only when it is `true`.
+- `pwa_cache_headers` (bool, default `false`) — when `true`, the default behavior (app shell: `index.html`, `sw.js`, manifest) gets a response headers policy (`aws_cloudfront_response_headers_policy.no_cache`) setting `Cache-Control: no-cache`, and a `/assets/*` behavior runs a viewer-response CloudFront Function (`aws_cloudfront_function.immutable_assets`) adding a one-year `immutable` header on successful responses only. A function is used rather than a response headers policy because a policy also decorates error responses, which would let a transient S3 403 be cached for a year.
+- `additional_origins` (map of `{domain_name, origin_path}`, default `{}`) — extra HTTPS origins such as an API Gateway endpoint; fixed https-only, TLSv1.2, 30 s read timeout. Keys must differ from `site_name` (the S3 origin id) and `origin_path` is empty or starts with `/` without a trailing `/`.
+- `ordered_behaviors` (list of objects, default `[]`) — one `ordered_cache_behavior` per entry, in order, each routing `path_pattern` to a `target_origin` that must be a key of `additional_origins`. Defaults suit an API Gateway origin: CachingDisabled (`4135ea2d-6df8-44a3-9df3-4b5a84be39ad`), AllViewerExceptHostHeader (`b689b0a8-53d0-40ab-baf2-68738e2966ac`, because API Gateway rejects the CloudFront `Host`), all seven methods, `redirect-to-https`. Validations cover origin targets, function association event types (one per type) and viewer protocol policy.
 - `cache_policy_id` (string, default `"658327ea-f89d-4fab-a63d-7e88639e58f6"` — AWS managed `CachingOptimized`) — allows overriding the cache policy when different TTL or compression settings are needed.
 - `origin_request_policy_id` (string, default `"88a5eaf4-2f7a-4b3b-b694-47856e546348"` — AWS managed `CORS-S3Origin`) — passes CORS-related headers to the S3 origin.
 - `price_class` (string, default `"PriceClass_100"`) — controls which CloudFront edge locations serve traffic. `PriceClass_100` covers North America and Europe; change to `PriceClass_All` for global coverage.
@@ -79,11 +84,11 @@ Design decision — null default / all-or-nothing: The custom domain is an optio
 
 A viewer request arrives at a CloudFront edge location. CloudFront checks its cache; on a miss it signs a `GET` request to the S3 bucket's regional domain name using SigV4 (via the OAC), fetching the object. The bucket policy validates that the `AWS:SourceArn` matches this distribution before allowing the read. CloudFront caches the response at the edge (subject to the `CachingOptimized` policy TTLs) and returns it to the viewer over HTTPS. Subsequent requests for the same object are served from the edge cache without hitting S3.
 
-When a viewer navigates directly to a deep-link path (e.g., `/dashboard/settings`) that does not correspond to a stored S3 key, S3 returns 403. With `spa_mode = true`, CloudFront's custom error response intercepts the 403 and serves `/index.html` with HTTP 200 instead, allowing the SPA's client-side router to handle the path.
+When a viewer navigates directly to a deep-link path (e.g., `/dashboard/settings`) that does not correspond to a stored S3 key, S3 returns 403. With `spa_routing = "error_response"`, CloudFront's custom error response intercepts the 403 and serves `/index.html` with HTTP 200 instead, allowing the SPA's client-side router to handle the path.
 
 ## Error handling
 
-- No Terraform `validation { }` blocks are present in `variables.tf` — the module relies on AWS API errors for invalid inputs. In particular, if `custom_domain.certificate_arn` references a certificate outside `us-east-1`, the CloudFront API returns a descriptive error (`InvalidViewerCertificate`); the module documents this requirement in the README rather than replicating the validation in Terraform.
+- `variables.tf` validates `spa_routing`, the `additional_origins` keys and `origin_path`, and the `ordered_behaviors` fields, and the distribution has the `spa_routing`/`additional_origins` precondition, so these mistakes fail at plan time. Other inputs rely on AWS API errors. In particular, if `custom_domain.certificate_arn` references a certificate outside `us-east-1`, the CloudFront API returns a descriptive error (`InvalidViewerCertificate`); the module documents this requirement in the README rather than replicating the validation in Terraform.
 - `aws_s3_bucket_public_access_block` with all four settings `true` ensures no misconfigured bucket ACL or policy can accidentally expose objects publicly.
 - The `depends_on` from `aws_s3_bucket_policy` to `aws_s3_bucket_public_access_block` prevents the policy from being applied before the public access block is enforced, avoiding a brief window of potential public access.
 - `force_destroy = true` is intentional: static asset buckets contain no user-generated data, and the flag is required for clean `terraform destroy` in CI and non-production environments.
@@ -95,4 +100,6 @@ The module is verified by:
 
 - `terraform fmt -check` on all files under `modules/s3-static-site/`
 - `terraform validate` against the module (requires `terraform init` with AWS provider)
-- A usage example is provided at `examples/static-site/main.tf` demonstrating `site_name`, `custom_domain`, SPA mode, and the key module outputs (`site_url`, `bucket_name`, `distribution_id`)
+- A usage example is provided at `examples/static-site/main.tf` demonstrating `site_name`, `custom_domain`, SPA routing, and the key module outputs (`site_url`, `bucket_name`, `distribution_id`)
+- `examples/static-site-with-api/main.tf` demonstrating `additional_origins` and `ordered_behaviors` with an `/api/*` route to an HTTP API
+- Terraform tests under `modules/s3-static-site/tests/`
