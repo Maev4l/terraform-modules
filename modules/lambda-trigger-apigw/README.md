@@ -17,7 +17,7 @@ Creates an HTTP API Gateway v2 endpoint with a JWT authorizer and fans out multi
 
 ```hcl
 module "api" {
-  source = "github.com/Maev4l/terraform-modules//modules/lambda-trigger-apigw?ref=v2.1.0"
+  source = "github.com/Maev4l/terraform-modules//modules/lambda-trigger-apigw?ref=v2.0.0"
 
   api_name                     = "visual-resumes"
   disable_execute_api_endpoint = false   # required when fronted by CloudFront
