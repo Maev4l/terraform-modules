@@ -17,7 +17,7 @@ Creates an HTTP API Gateway v2 endpoint with a JWT authorizer and fans out multi
 
 ```hcl
 module "api" {
-  source = "github.com/Maev4l/terraform-modules//modules/lambda-trigger-apigw?ref=v2.0.0"
+  source = "github.com/Maev4l/terraform-modules//modules/lambda-trigger-apigw?ref=v2.1.0"
 
   api_name                     = "visual-resumes"
   disable_execute_api_endpoint = false   # required when fronted by CloudFront
@@ -90,6 +90,8 @@ map(object({
 | `api_endpoint` | Default execute-api endpoint. |
 | `custom_domain` | Custom domain name. |
 | `integration_ids` | Map of integration key → integration ID. |
+| `api_domain_name` | Host of the default execute-api endpoint, without scheme. Meant for a CloudFront origin `domain_name`; requires `disable_execute_api_endpoint = false`. |
+| `stage_path` | Stage path prefix: `""` for `$default`, `"/<stage_name>"` otherwise. Meant for a CloudFront origin `origin_path`; requires `disable_execute_api_endpoint = false`. |
 
 ## Breaking change from previous version
 

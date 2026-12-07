@@ -50,7 +50,7 @@ Client → CloudFront (HTTPS) → Origin Access Control → S3 (private)
 |------|------|---------|-------------|
 | `index_document` | `string` | `"index.html"` | The default document served at the root path. Also used as the SPA fallback page. |
 | `spa_routing` | `string` | `"error_response"` | How client-side routes reach the index document. `"error_response"` maps 403 errors (missing S3 keys) to the index document with HTTP 200, distribution-wide. `"function"` rewrites extensionless paths on the default behavior with a CloudFront Function and keeps real 403s. `"none"` does neither, for multi-page sites. |
-| `pwa_cache_headers` | `bool` | `false` | PWA cache rule. The default behavior (app shell: `index.html`, `sw.js`, manifest) gets `Cache-Control: no-cache` so it always revalidates. `/assets/*` (content-hashed files) gets a one-year `immutable` header, added by a CloudFront Function on successful responses only, so a transient S3 403 is never cached for a year. |
+| `pwa_cache_headers` | `bool` | `false` | PWA cache rule. The default behavior (app shell: `index.html`, `sw.js`, manifest) gets `Cache-Control: no-cache` so it always revalidates. `/assets/*` (content-hashed files) gets a one-year `immutable` header, added by a CloudFront Function on successful responses only, so a transient S3 403 is never cached for a year. The path pattern `/assets/*` is reserved when this is `true`: `ordered_behaviors` must not contain it (leading `/` optional). Caller behaviors are evaluated before the module's own `/assets/*` behavior, so a broader pattern that matches `/assets/...` paths (for example `/*`) takes precedence and those assets lose the immutable header. |
 
 ### Optional: CloudFront
 
@@ -65,8 +65,8 @@ Client → CloudFront (HTTPS) → Origin Access Control → S3 (private)
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| `additional_origins` | `map(object)` | `{}` | Extra HTTPS origins (for example an API Gateway endpoint), keyed by origin id. Each has `domain_name` and optional `origin_path` (empty, or starts with `/` and no trailing `/`). Connection settings are fixed: https-only, TLSv1.2, 30 s read timeout. Keys must differ from `site_name`. |
-| `ordered_behaviors` | `list(object)` | `[]` | Cache behaviors routing a `path_pattern` to a `target_origin` (a key of `additional_origins`), evaluated in order. Optional fields: `allowed_methods`, `cache_policy_id`, `origin_request_policy_id`, `viewer_protocol_policy` (`redirect-to-https`), `response_headers_policy_id`, `function_associations` (`viewer-request` / `viewer-response`, one per event type). |
+| `additional_origins` | `map(object)` | `{}` | Extra HTTPS origins (for example an API Gateway endpoint), keyed by origin id. Each has `domain_name` (a bare host name: no scheme, path, port or trailing dot; with `lambda-trigger-apigw` use its `api_domain_name` output) and optional `origin_path` (empty, or starts with `/` and no trailing `/`). Connection settings are fixed: https-only, TLSv1.2, 30 s read timeout. Keys must differ from `site_name`. |
+| `ordered_behaviors` | `list(object)` | `[]` | Cache behaviors routing a `path_pattern` to a `target_origin` (a key of `additional_origins`), evaluated in order. Optional fields: `allowed_methods`, `cache_policy_id`, `origin_request_policy_id`, `viewer_protocol_policy` (`redirect-to-https`), `response_headers_policy_id`, `function_associations` (`viewer-request` / `viewer-response`, one per event type). The path pattern `/assets/*` is reserved when `pwa_cache_headers = true`, and a broader pattern that matches `/assets/...` shadows the module's immutable header (see `pwa_cache_headers`). |
 
 Defaults of `ordered_behaviors` suit an API Gateway origin:
 
@@ -87,7 +87,10 @@ module "website" {
   pwa_cache_headers = true
 
   additional_origins = {
-    api = { domain_name = replace(module.api.api_endpoint, "https://", "") }
+    api = {
+      domain_name = module.api.api_domain_name
+      origin_path = module.api.stage_path
+    }
   }
 
   ordered_behaviors = [

@@ -30,6 +30,8 @@ Key inputs:
 - `disable_execute_api_endpoint` (bool, default `true`) — passes through to the `disable_execute_api_endpoint` attribute on the API resource. Defaults to `true` (endpoint disabled) for security; users must set it to `false` when the API is fronted by CloudFront via the execute-api URL.
 - `tags` (map(string), default `{}`) — applied to the API resource and all other taggable resources.
 
+Outputs for a CloudFront origin: `api_domain_name` (`trimprefix(api_endpoint, "https://")`, a bare host as CloudFront expects) and `stage_path` (`""` for the `$default` stage, `"/<stage_name>"` otherwise, never with a trailing slash). Both address the default execute-api endpoint, so `disable_execute_api_endpoint` must be `false` for CloudFront to reach it.
+
 Design decision — `disable_execute_api_endpoint` is explicit, not automatic: even when `custom_domain` is set, the module does not automatically disable the default endpoint. This avoids hidden coupling between two independent variables and preserves the ability to use both endpoints during migration or testing.
 
 ### aws_apigatewayv2_stage
