@@ -35,9 +35,11 @@ variable "cache_policy_id" {
 }
 
 variable "origin_request_policy_id" {
-  description = "CloudFront origin request policy ID. Defaults to the AWS managed CORS-S3Origin policy."
+  description = "CloudFront origin request policy ID for the default and /assets/* behaviors. Null (default) looks up the AWS managed CORS-S3Origin policy by name."
   type        = string
-  default     = "88a5eaf4-2f7a-4b3b-b694-47856e546348"
+  # Null instead of a hard-coded ID: a mistyped managed-policy ID only fails at
+  # apply, while a lookup by name resolves the real ID at plan time.
+  default = null
 }
 
 variable "price_class" {

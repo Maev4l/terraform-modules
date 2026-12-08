@@ -641,3 +641,51 @@ run "assets_pattern_allowed_without_pwa" {
     error_message = "the caller's /assets/* behavior must be kept"
   }
 }
+
+run "default_origin_request_policy_is_looked_up_by_name" {
+  command = plan
+
+  assert {
+    condition     = data.aws_cloudfront_origin_request_policy.cors_s3_origin[0].name == "Managed-CORS-S3Origin"
+    error_message = "The default origin request policy must be looked up by its managed name"
+  }
+
+  # The provider declares the lookup's id as optional, not computed, so the mock
+  # provider leaves it null: these runs prove the wiring, and the real lookup was
+  # checked against AWS (Managed-CORS-S3Origin = 88a5eaf4-2fd4-4709-b370-b4c650ea3fcf).
+  assert {
+    condition     = aws_cloudfront_distribution.this.default_cache_behavior[0].origin_request_policy_id == data.aws_cloudfront_origin_request_policy.cors_s3_origin[0].id
+    error_message = "The default behavior must use the looked-up CORS-S3Origin policy ID"
+  }
+}
+
+run "explicit_origin_request_policy_skips_lookup" {
+  command = plan
+
+  variables {
+    origin_request_policy_id = "216adef6-5c7f-47e4-b989-5492eafa07d3"
+  }
+
+  assert {
+    condition     = length(data.aws_cloudfront_origin_request_policy.cors_s3_origin) == 0
+    error_message = "No lookup when the caller passes an origin request policy ID"
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.default_cache_behavior[0].origin_request_policy_id == "216adef6-5c7f-47e4-b989-5492eafa07d3"
+    error_message = "The default behavior must use the caller's origin request policy ID"
+  }
+}
+
+run "pwa_assets_use_looked_up_origin_request_policy" {
+  command = plan
+
+  variables {
+    pwa_cache_headers = true
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.this.ordered_cache_behavior[0].origin_request_policy_id == data.aws_cloudfront_origin_request_policy.cors_s3_origin[0].id
+    error_message = "The /assets/* behavior must use the same looked-up policy as the default behavior"
+  }
+}

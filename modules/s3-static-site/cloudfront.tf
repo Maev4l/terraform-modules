@@ -2,6 +2,21 @@
 
 locals {
   create_domain = var.custom_domain != null
+
+  # Shared by the default and /assets/* behaviors: both target the S3 origin.
+  origin_request_policy_id = (
+    var.origin_request_policy_id != null
+    ? var.origin_request_policy_id
+    : data.aws_cloudfront_origin_request_policy.cors_s3_origin[0].id
+  )
+}
+
+# Looked up by name rather than hard-coded: a mistyped managed-policy ID passes
+# plan and only fails at apply. Skipped when the caller passes their own ID.
+data "aws_cloudfront_origin_request_policy" "cors_s3_origin" {
+  count = var.origin_request_policy_id == null ? 1 : 0
+
+  name = "Managed-CORS-S3Origin"
 }
 
 resource "aws_cloudfront_origin_access_control" "this" {
@@ -51,7 +66,7 @@ resource "aws_cloudfront_distribution" "this" {
     target_origin_id           = aws_s3_bucket.this.id
     viewer_protocol_policy     = "redirect-to-https"
     cache_policy_id            = var.cache_policy_id
-    origin_request_policy_id   = var.origin_request_policy_id
+    origin_request_policy_id   = local.origin_request_policy_id
     compress                   = true
     response_headers_policy_id = one(aws_cloudfront_response_headers_policy.no_cache[*].id)
 
@@ -110,7 +125,7 @@ resource "aws_cloudfront_distribution" "this" {
       cached_methods           = ["GET", "HEAD"]
       viewer_protocol_policy   = "redirect-to-https"
       cache_policy_id          = var.cache_policy_id
-      origin_request_policy_id = var.origin_request_policy_id
+      origin_request_policy_id = local.origin_request_policy_id
       compress                 = true
 
       function_association {
